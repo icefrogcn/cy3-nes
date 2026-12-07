@@ -1,0 +1,46 @@
+--- a/mapper004.pyx
++++ b/mapper004.pyx
+@@ -10,6 +10,9 @@
+ MMC3_IRQ_KLAX = 1
+ MMC3_IRQ_SHOUGIMEIKAN = 2
+ MMC3_IRQ_DAI2JISUPER = 3
++# 【IRQ 修复 1/4】新增 MMC3 的 IRQ 中断源常量，与 mapper019.pyx 保持一致。
++# 修改前：无此常量，MMC3 的 IRQ 无法送达 CPU（详见 HSync 与 E000/E001 处的注释）。
++IRQ_MAPPER = 0x10
+ 
+ 
+ #Mapper004  Nintendo MMC3   
+@@ -164,11 +167,17 @@
+             self.reg[6] = data
+             self.irq_enable = 0
+             self.irq_request = 0
++            # 【IRQ 修复 2/4】禁用 IRQ 时同步清除 CPU 侧挂起的中断，避免残留中断误触发。
++            # 修改前：无此行（CPU 侧 IRQ 状态从不清除）。
++            self.nes.CPU.ClrIRQ( IRQ_MAPPER )
+             
+         elif addr == 0xE001:
+             self.reg[7] = data
+             self.irq_enable = 1
+             self.irq_request = 0
++            # 【IRQ 修复 3/4】使能 IRQ 时同样先清除 CPU 侧挂起状态，保证从干净状态开始计数。
++            # 修改前：无此行。
++            self.nes.CPU.ClrIRQ( IRQ_MAPPER )
+ 
+ 
+                     
+@@ -189,6 +198,15 @@
+             if ( self.irq_counter == 0 ):
+                 if( self.irq_enable ):
+                     self.irq_request = 0xFF
++                    # 【IRQ 修复 4/4】计数器归零后必须重装 latch，否则计数器卡在 0，
++                    # 每个扫描线都重复触发；旧版 mappers/mapper4.py 有此句，Cython 移植时丢失。
++                    # 修改前：无此行（irq_counter 归零后不再重置）。
++                    self.irq_counter = self.irq_latch
++                    # 真正向 CPU 发出 MMC3 中断。mapper019.pyx 正是用 SetIRQ(IRQ_MAPPER)。
++                    # 不能用 CPU.IRQ_NotPending()：它设 IRQ_FLAG=0x02，而 EXEC6502 用
++                    # IRQ_MASK=0xFC 检测，0x02 会被完全过滤掉，中断永远不触发。
++                    # 修改前：无此行（irq_request 只置位、从不送达 CPU）。
++                    self.nes.CPU.SetIRQ( IRQ_MAPPER )
+                 #self.irq_preset = 0xFF
+ 
+             #self.irq_counter -= 1
